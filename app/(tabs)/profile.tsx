@@ -2,11 +2,13 @@ import { APP_TITLE } from '../../constants/branding';
 import { displayName } from '../../utils/displayName';
 import { AppText as Text } from '../../components/Typography';
 import React, { useCallback, useState } from 'react';
-import { Alert, Platform, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, Platform, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { BookOpen, BookHeart, Bookmark, CheckCheck, LogOut } from 'lucide-react-native';
+import { BookOpen, BookHeart, Bookmark, CheckCheck, LogOut, Trash2 } from 'lucide-react-native';
+import { API_BASE } from '../../constants/config';
+import { clearSession } from '../../utils/session';
 import { Page, RouteRow, Section, ui } from '../../components/DesignSystem';
 import { useTheme } from '../../contexts/ThemeContext';
 
@@ -16,7 +18,7 @@ export default function ProfileScreen() {
   const [user, setUser] = useState<{ name?: string; email?: string; registration_number?: string; class_name?: string }>({});
   useFocusEffect(useCallback(() => { let active = true; AsyncStorage.getItem('hidayah_user').then(value => { try { if (active) setUser(value ? { ...JSON.parse(value), name: displayName(JSON.parse(value).name) } : {}); } catch { if (active) setUser({}); } }); return () => { active = false; }; }, []));
   const logout = () => {
-    const run = async () => { try { await AsyncStorage.removeItem('hidayah_user'); router.replace('/login'); } catch { setError('Sign out could not be completed. Please try again.'); } };
+    const run = async () => { try { await clearSession(); router.replace('/login'); } catch { setError('Sign out could not be completed. Please try again.'); } };
     if (Platform.OS === 'web') { if (window.confirm('Sign out of Hidayah?')) void run(); }
     else Alert.alert('Sign out of Hidayah?', 'Your saved practice history will stay on this device.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign out', onPress: run }]);
   };
@@ -27,6 +29,8 @@ export default function ProfileScreen() {
     <RouteRow title="Saved AI replies" detail="Reflections saved on this device" icon={Bookmark} route="/saved-replies" />
     {!!error && <Text accessibilityRole="alert" style={[ui.body, { color: colors.danger }]}>{error}</Text>}
     <TouchableOpacity accessibilityRole="button" onPress={logout} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 }}><LogOut size={19} color={colors.textSecondary} /><Text style={[ui.body, { color: colors.textPrimary }]}>Sign out</Text></TouchableOpacity>
+    <TouchableOpacity accessibilityRole="button" onPress={() => router.push('/delete-account')} style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 }}><Trash2 size={19} color={colors.danger} /><Text style={[ui.body, { color: colors.danger }]}>Delete account</Text></TouchableOpacity>
+    <TouchableOpacity accessibilityRole="link" onPress={() => void Linking.openURL(API_BASE + '/privacy')} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={[ui.caption, { color: colors.textSecondary, textAlign: 'center' }]}>Privacy policy</Text></TouchableOpacity>
     <Text style={[ui.caption, { color: colors.textSecondary, textAlign: 'center' }]}>{APP_TITLE}</Text>
   </Page>;
 }

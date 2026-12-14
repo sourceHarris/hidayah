@@ -1,15 +1,16 @@
 {
   "expo": {
-    "name": "Hidayah 2.0",
+    "name": "Hidayah",
     "slug": "hidayah-app",
     "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "myapp",
+    "scheme": "hidayah",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.hidayah.app"
     },
     "web": {
       "bundler": "metro",
@@ -31,10 +32,22 @@
         {
           "locationWhenInUsePermission": "Hidayah uses your location to calculate the direction to the Kaaba."
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "android": {
+      "package": "com.hidayah.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/icon.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     }
   }
 }

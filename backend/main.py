@@ -30,16 +30,19 @@ from typing import Any
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 from langchain_google_genai import ChatGoogleGenerativeAI
 from google.genai.types import HarmCategory, HarmBlockThreshold
 from langchain_groq import ChatGroq
-import hashlib
+import auth
+import legal_pages
 from pydantic import BaseModel, EmailStr, Field
 from sentence_transformers import SentenceTransformer
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from transformers import pipeline
 
@@ -524,8 +527,11 @@ app = FastAPI(
 # ── CORS ─────────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],          # All origins — required for local RN emulator
-    allow_credentials=True,
+    # The native app does not need CORS. Browsers (the web build and the
+    # account-deletion page) are limited to ALLOWED_ORIGINS; sessions use
+    # bearer tokens, so cookies/credentials are never sent cross-origin.
+    allow_origins=[o.strip() for o in os.getenv("ALLOWED_ORIGINS", "*").split(",") if o.strip()],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -538,7 +544,8 @@ app.add_middleware(
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000, description="User's message to Hidayah")
     # Student/app user identifier — e.g. SE120222032. Used for mood analytics logging.
-    user_id: str = Field(default="anonymous", description="User identifier for analytics")
+    # Deprecated: the user is taken from the bearer token. Kept so older app builds still validate.
+    user_id: str = Field(default="anonymous", description="Ignored; identity comes from the session token")
 
 
 class ChatResponse(BaseModel):
@@ -549,7 +556,8 @@ class ChatResponse(BaseModel):
 
 
 class ChecklistPayload(BaseModel):
-    user_email: EmailStr = Field(..., description="User's email address (acts as identifier)")
+    # Deprecated: the user is taken from the bearer token.
+    user_email: EmailStr | None = Field(None, description="Ignored; identity comes from the session token")
     checklist_date: date = Field(..., description="Date the checklist applies to (YYYY-MM-DD)")
     # Individual prayers (matches new SpiritualChecklist schema)
     fajr_prayed: bool = False
@@ -575,7 +583,7 @@ class ChecklistResponse(BaseModel):
 class RegisterRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     email: EmailStr
-    password: str = Field(..., min_length=4)
+    password: str = Field(..., min_length=auth.MIN_PASSWORD_LENGTH, max_length=128)
     # Optional fields — auto-generated if not provided
     registration_number: str | None = Field(None, description="e.g. SE120222032 — optional")
     class_name: str | None = Field(None, description="e.g. BSSE-6A — optional")
@@ -593,18 +601,45 @@ class UserResponse(BaseModel):
     class_name: str | None
     email: str
     message: str
+    token: str
+
+
+class DeleteAccountRequest(BaseModel):
+    email: EmailStr | None = None
+    password: str = Field(..., min_length=1, max_length=128)
 
 
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 
-# ── Password hashing (sha256 — no external deps) ────────────────────────────────
-def _hash_password(password: str) -> str:
-    return hashlib.sha256(password.encode()).hexdigest()
+# ── Session dependency ─────────────────────────────────────────────────────────
 
-def _verify_password(plain: str, hashed: str) -> bool:
-    return hashlib.sha256(plain.encode()).hexdigest() == hashed
+def get_current_user(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> User:
+    """Resolves the signed bearer token to a user, or responds 401."""
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Your session has expired. Please sign in again.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise unauthorized
+    body = auth.read_token(authorization[7:].strip())
+    if not body:
+        raise unauthorized
+    user = db.get(User, body["uid"])
+    if not user or not auth.token_matches_password(body, user.password_hash):
+        raise unauthorized
+    return user
+
+
+def _user_response(user: User, message: str) -> "UserResponse":
+    return UserResponse(id=user.id, registration_number=user.registration_number,
+                        name=user.name, class_name=user.class_name, email=user.email,
+                        message=message, token=auth.create_token(user.id, user.password_hash))
 
 
 # ── Health check ────────────────────────────────────────────────────────────────
@@ -650,15 +685,13 @@ def register(req: RegisterRequest, db: Session = Depends(get_db)):
         name=req.name,
         class_name=req.class_name,
         email=req.email,
-        password_hash=_hash_password(req.password),
+        password_hash=auth.hash_password(req.password),
     )
     db.add(user)
     db.commit()
     db.refresh(user)
-    logger.info("Registered: %s (%s)", user.registration_number, user.email)
-    return UserResponse(id=user.id, registration_number=user.registration_number,
-                        name=user.name, class_name=user.class_name,
-                        email=user.email, message=f"Welcome to Hidayah, {user.name}!")
+    logger.info("Registered: user_id=%d", user.id)
+    return _user_response(user, f"Welcome to Hidayah, {user.name}!")
 
 
 # ── POST /login ───────────────────────────────────────────────────────────────
@@ -675,12 +708,15 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
     user: User | None = (
         db.query(User).filter(User.email == req.email).first()
     )
-    if not user or not user.password_hash or not _verify_password(req.password, user.password_hash):
+    if not user or not auth.verify_password(req.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password. Please check your details.")
-    logger.info("Logged in: %s", user.email)
-    return UserResponse(id=user.id, registration_number=user.registration_number,
-                        name=user.name, class_name=user.class_name,
-                        email=user.email, message=f"Welcome back, {user.name}!")
+    if auth.needs_rehash(user.password_hash):
+        # Upgrade legacy unsalted SHA-256 hashes transparently on login.
+        user.password_hash = auth.hash_password(req.password)
+        db.commit()
+        db.refresh(user)
+    logger.info("Logged in: user_id=%d", user.id)
+    return _user_response(user, f"Welcome back, {user.name}!")
 
 
 # ── POST /chat ────────────────────────────────────────────────────────────────
@@ -692,7 +728,7 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
     tags=["AI Chat"],
     summary="Emotion-aware Islamic Q&A via RAG + LLM",
 )
-def chat(request: ChatRequest, db: Session = Depends(get_db)):
+def chat(request: ChatRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """
     Full pipeline:
     1. Detect emotion from the user's message (HuggingFace).
@@ -735,7 +771,7 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)):
             logger.error("LLM call failed: %s", exc, exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"LLM service error: {exc}",
+                detail="The answer service is temporarily unavailable. Please try again shortly.",
             ) from exc
     else:
         # ── Hybrid retrieval for Fiqh/Knowledge and Emotional ─────────────────
@@ -821,18 +857,13 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)):
             logger.error("LLM call failed: %s", exc, exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"LLM service error: {exc}",
+                detail="The answer service is temporarily unavailable. Please try again shortly.",
             ) from exc
 
     # ── Step 5: Log to mood_logs table (proposal: Weekly Analytics) ──────────
     top_verse = retrieved_chunks[0]["citation"] if retrieved_chunks else None
     try:
-        # Look up the user by registration_number; fall back to anonymous log
-        db_user = (
-            db.query(User)
-            .filter(User.registration_number == request.user_id)
-            .first()
-        )
+        db_user = current_user
         if db_user:
             mood_entry = MoodLog(
                 user_id=db_user.id,
@@ -844,12 +875,7 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)):
             db.commit()
             logger.info(
                 "Mood logged: user=%s emotion=%s verse=%s",
-                request.user_id, detected_emotion, top_verse,
-            )
-        else:
-            logger.info(
-                "Mood log skipped: user %s not in DB (anonymous session).",
-                request.user_id,
+                db_user.id, detected_emotion, top_verse,
             )
     except Exception as exc:
         db.rollback()
@@ -879,23 +905,13 @@ def chat(request: ChatRequest, db: Session = Depends(get_db)):
     tags=["Checklist"],
     summary="Sync a day's spiritual checklist from the React Native app",
 )
-def sync_checklist(payload: ChecklistPayload, db: Session = Depends(get_db)):
+def sync_checklist(payload: ChecklistPayload, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """
     Accepts checklist data from the React Native frontend and persists it in
     PostgreSQL for long-term analytics. Matches the spiritual_checklists table.
     """
 
-    # ── Get or create user by email ────────────────────────────────────────────
-    user: User | None = db.query(User).filter(User.email == payload.user_email).first()
-    if not user:
-        user = User(
-            email=payload.user_email,
-            registration_number=payload.user_email.split("@")[0],
-            name="App User",
-        )
-        db.add(user)
-        db.flush()
-        logger.info("Auto-created user for email: %s", payload.user_email)
+    user: User = current_user
 
     # ── Upsert SpiritualChecklist ──────────────────────────────────────────────
     checklist: SpiritualChecklist | None = (
@@ -957,3 +973,53 @@ def sync_checklist(payload: ChecklistPayload, db: Session = Depends(get_db)):
         checklist_id=checklist.id,
     )
 
+
+
+# ── Account deletion (required by Google Play) ──────────────────────────────────
+
+@app.post(
+    "/account/delete",
+    status_code=status.HTTP_200_OK,
+    tags=["Auth"],
+    summary="Permanently delete an account and all of its server-side data",
+)
+def delete_account(
+    req: DeleteAccountRequest,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """
+    The app sends its bearer token plus the password; the web page sends the
+    email plus the password. Either way the password must be correct.
+    Related rows (mood logs, checklists, streaks, du'as, milestones) are removed
+    through the ORM cascade and the ON DELETE CASCADE foreign keys.
+    """
+    user: User | None = None
+    if authorization and authorization.lower().startswith("bearer "):
+        body = auth.read_token(authorization[7:].strip())
+        if body:
+            user = db.get(User, body["uid"])
+    if user is None and req.email:
+        user = db.query(User).filter(func.lower(User.email) == req.email.lower()).first()
+    if user is None or not auth.verify_password(req.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="The email or password is incorrect.")
+    user_id = user.id
+    try:
+        db.delete(user)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.error("Account deletion failed for user_id=%d: %s", user_id, exc, exc_info=True)
+        raise HTTPException(status_code=500, detail="The account could not be deleted. Please try again.") from exc
+    logger.info("Deleted account user_id=%d", user_id)
+    return {"message": "Your account and its data have been deleted."}
+
+
+@app.get("/account/delete", response_class=HTMLResponse, include_in_schema=False)
+def delete_account_page():
+    return legal_pages.delete_account_html()
+
+
+@app.get("/privacy", response_class=HTMLResponse, include_in_schema=False)
+def privacy_page():
+    return legal_pages.privacy_policy_html()

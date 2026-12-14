@@ -11,6 +11,7 @@ import { Platform, ActivityIndicator, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Head from 'expo-router/head';
 import { APP_TITLE } from '../constants/branding';
+import { clearSession, SESSION_KEY, sessionToken } from '../utils/session';
 
 function ThemedApp() {
   const { colors, theme } = useTheme();
@@ -33,7 +34,9 @@ function ThemedApp() {
   useEffect(() => {
     const checkAuth = async () => {
       try {
-        const stored = await AsyncStorage.getItem('hidayah_user');
+        let stored = await AsyncStorage.getItem(SESSION_KEY);
+        // Sessions saved before token sign-in cannot call the API: sign in again.
+        if (stored && !(await sessionToken())) { await clearSession(); stored = null; }
         const inAuthFlow = segments[0] === 'login';
 
         if (!stored && !inAuthFlow) {
@@ -103,6 +106,7 @@ function ThemedApp() {
         <Stack.Screen name="dhikr" options={{ headerShown: false }} />
         <Stack.Screen name="dua" options={{ headerShown: false }} />
         <Stack.Screen name="checklist" options={{ headerShown: false }} />
+        <Stack.Screen name="delete-account" options={{ headerShown: false }} />
       </Stack>
     </>
   );

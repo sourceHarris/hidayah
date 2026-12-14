@@ -30,7 +30,6 @@ import {
 } from 'lucide-react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppBackdrop, GlassSurface } from '../../components/Glass';
 import { useTheme, fonts } from '../../contexts/ThemeContext';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -40,6 +39,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { saveReply } from '../../services/savedReplies';
 import { API_BASE } from '../../constants/config';
 import { fetchWithTimeout } from '../../utils/fetchWithTimeout';
+import { authHeaders, clearSession, SessionExpiredError } from '../../utils/session';
 
 type Source = { citation: string; source: string };
 type Message = {
@@ -51,13 +51,13 @@ type Message = {
 
 async function callHidayahBackend(
   message: string,
-  userId: string,
 ): Promise<{ reply: string; detected_emotion: string; sources: Source[] }> {
   const response = await fetchWithTimeout(`${API_BASE}/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, user_id: userId }),
+    headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+    body: JSON.stringify({ message }),
   }, 90000);
+  if (response.status === 401) throw new SessionExpiredError();
   if (!response.ok) throw new Error('The response could not be loaded.');
   return response.json();
 }
@@ -297,7 +297,6 @@ export default function ChatbotScreen() {
   const input = useRef<TextInput>(null);
   const followEnd = useRef(true);
   const nextId = useRef(0);
-  const identity = useRef<Promise<string>>(Promise.resolve('anonymous'));
   const mounted = useRef(true);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
@@ -309,17 +308,6 @@ export default function ChatbotScreen() {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   useEffect(() => {
     mounted.current = true;
-    identity.current = AsyncStorage.getItem('hidayah_user')
-      .then((stored) => {
-        try {
-          return stored
-            ? (JSON.parse(stored).registration_number ?? 'anonymous')
-            : 'anonymous';
-        } catch {
-          return 'anonymous';
-        }
-      })
-      .catch(() => 'anonymous');
     const show = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
       () => setKeyboardVisible(true),
@@ -347,7 +335,7 @@ export default function ChatbotScreen() {
       setDraft('');
     }
     try {
-      const result = await callHidayahBackend(question, await identity.current);
+      const result = await callHidayahBackend(question);
       if (mounted.current)
         setMessages((previous) => [
           ...previous,
@@ -358,7 +346,12 @@ export default function ChatbotScreen() {
             isUser: false,
           },
         ]);
-    } catch {
+    } catch (cause) {
+      if (cause instanceof SessionExpiredError) {
+        await clearSession().catch(() => {});
+        router.replace('/login');
+        return;
+      }
       if (mounted.current) setError({ question });
     } finally {
       if (mounted.current) setLoading(false);

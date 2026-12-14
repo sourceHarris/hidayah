@@ -20,7 +20,7 @@ function parseError(detail: unknown): string {
 }
 function requestError(error: unknown): string {
   const message = error instanceof Error ? error.message : '';
-  return /network|fetch/i.test(message) ? 'The login server could not be reached. Make sure the backend is running, then try again.'
+  return /network|fetch/i.test(message) ? 'Hidayah could not reach the server. Check your internet connection, then try again.'
     : message || 'Your request could not be completed. Please try again.';
 }
 
@@ -40,7 +40,7 @@ export default function LoginScreen() {
     if (register) {
       if (!name.trim() || !email.trim() || !password || !confirmation) { setError('Please complete all four fields.'); return; }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); emailInput.current?.focus(); return; }
-      if (password.length < 4) { setError('Password must be at least 4 characters.'); passwordInput.current?.focus(); return; }
+      if (password.length < 8) { setError('Password must be at least 8 characters.'); passwordInput.current?.focus(); return; }
       if (password !== confirmation) { setError('Passwords do not match. Please confirm your password.'); confirmationInput.current?.focus(); return; }
     } else if (!loginEmail.trim() || !loginPassword) { setError('Please enter your email and password.'); return; }
     busy.current = true; setLoading(true); setError('');
@@ -50,9 +50,9 @@ export default function LoginScreen() {
       const response = await fetchWithTimeout(API_BASE + (register ? '/register' : '/login'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(parseError(data.detail));
-      if (!data || typeof data.name !== 'string' || typeof data.email !== 'string') throw new Error('Your session could not be loaded. Please try again.');
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(parseError(data?.detail));
+      if (!data || typeof data.name !== 'string' || typeof data.email !== 'string' || typeof data.token !== 'string') throw new Error('Your session could not be loaded. Please try again.');
       await AsyncStorage.setItem('hidayah_user', JSON.stringify(data));
       router.replace('/(tabs)');
     } catch (cause) { setError(requestError(cause)); }
@@ -94,7 +94,7 @@ export default function LoginScreen() {
               {register ? <>
                 <Field key="name" label="Full name" value={name} onChange={change(setName)} placeholder="Your name" icon={UserRound} autoCapitalize="words" autoComplete="name" textContentType="name" editable={!loading} onSubmit={() => emailInput.current?.focus()} />
                 <Field key="register-email" label="Email" inputRef={emailInput} value={email} onChange={change(setEmail)} placeholder="you@example.com" icon={Mail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" editable={!loading} onSubmit={() => passwordInput.current?.focus()} />
-                <Field key="register-password" label="Password" inputRef={passwordInput} value={password} onChange={change(setPassword)} placeholder="Create a password" hint="At least 4 characters" icon={LockKeyhole} secure autoComplete="new-password" textContentType="newPassword" editable={!loading} onSubmit={() => confirmationInput.current?.focus()} />
+                <Field key="register-password" label="Password" inputRef={passwordInput} value={password} onChange={change(setPassword)} placeholder="Create a password" hint="At least 8 characters" icon={LockKeyhole} secure autoComplete="new-password" textContentType="newPassword" editable={!loading} onSubmit={() => confirmationInput.current?.focus()} />
                 <Field key="confirmation" label="Confirm password" inputRef={confirmationInput} value={confirmation} onChange={change(setConfirmation)} placeholder="Enter your password again" icon={LockKeyhole} secure autoComplete="new-password" textContentType="newPassword" editable={!loading} onSubmit={() => void submit()} last />
                 {!!password && !!confirmation && password === confirmation && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Check size={15} color={colors.primary} /><Text style={[s.small, { color: colors.primary }]}>Passwords match</Text></View>}
               </> : <>

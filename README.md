@@ -83,3 +83,23 @@ browser checks do not establish behavior on a physical phone.
 
 Scripture sources and bundled-font licenses are documented in
 [the data notes](assets/data/README.md) and `assets/fonts/`.
+
+## Publishing to Google Play
+
+1. **Host the backend over HTTPS.** Build `backend/Dockerfile` on any container
+   host (Render, Railway, Fly.io, Cloud Run…) with a PostgreSQL database. Set
+   `DATABASE_URL`, `GROQ_API_KEY`, `SECRET_KEY` (a long random string; changing it
+   signs everyone out), `SUPPORT_EMAIL` and, for the web build, `ALLOWED_ORIGINS`.
+   The model downloads need ~2 GB RAM and several minutes on first start.
+2. **Point the app at it.** Build with `EXPO_PUBLIC_API_URL=https://your-api-host`
+   (set it as an EAS environment variable or in `.env`). Without it the app
+   tries `localhost` and login fails on every phone.
+3. **Build:** `npx eas-cli build --platform android --profile production`
+   produces the `.aab`. Use `--profile preview` for an installable test APK.
+   Raise `android.versionCode` in `app.json` for every upload.
+4. **Play Console → App content:**
+   - Privacy policy: `https://your-api-host/privacy`
+   - Data safety → account deletion URL: `https://your-api-host/account/delete`
+     (also available in the app under Profile → Delete account)
+   - App access: give reviewers a test account, because the app opens on sign-in.
+5. **Store assets:** 512×512 icon, 1024×500 feature graphic, phone screenshots.
