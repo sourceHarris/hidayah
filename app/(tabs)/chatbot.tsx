@@ -38,7 +38,10 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { BrandHeader, ui } from '../../components/DesignSystem';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { saveReply } from '../../services/savedReplies';
-import { API_BASE } from '../../constants/config';
+import { API_BASE, DEMO_MODE } from '../../constants/config';
+
+const DEMO_REPLY =
+  'This is the portfolio demo of Hidayah. The AI companion answers from a curated Quran and Hadith dataset through Hidayah\'s server (retrieval + language model), which isn\'t running in this demo. Everything else in the app works here: Quran, Hadith, prayer times, tasbih, du\'a, checklist and tracker.';
 import { fetchWithTimeout } from '../../utils/fetchWithTimeout';
 
 type Source = { citation: string; source: string };
@@ -345,6 +348,14 @@ export default function ChatbotScreen() {
         { id: ++nextId.current, text: question, isUser: true },
       ]);
       setDraft('');
+    }
+    if (DEMO_MODE) {
+      setMessages((previous) => [
+        ...previous,
+        { id: ++nextId.current, text: DEMO_REPLY, isUser: false },
+      ]);
+      setLoading(false);
+      return;
     }
     try {
       const result = await callHidayahBackend(question, await identity.current);

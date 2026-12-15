@@ -6,6 +6,9 @@ import Constants from 'expo-constants';
 const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
 const browserHost = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.hostname : null;
 const localHost = expoHost && !['localhost', '127.0.0.1'].includes(expoHost) ? expoHost : Platform.OS === 'android' ? '10.0.2.2' : 'localhost';
+// Portfolio demo build: skips login and runs without the backend (AI chat is disabled).
+export const DEMO_MODE: boolean = process.env.EXPO_PUBLIC_DEMO_MODE === '1';
+
 export const API_BASE: string = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '') || 'http://' + (browserHost || localHost) + ':8000';
 
 // NOTE: API key removed — all AI calls go through the FastAPI backend (backend/.env).
