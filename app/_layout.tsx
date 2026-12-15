@@ -11,6 +11,9 @@ import { Platform, ActivityIndicator, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Head from 'expo-router/head';
 import { APP_TITLE } from '../constants/branding';
+import { DEMO_MODE } from '../constants/config';
+
+const DEMO_USER = { id: 0, registration_number: 'guest', name: 'Guest', class_name: null, email: 'guest@demo.local', message: 'Demo session' };
 
 function ThemedApp() {
   const { colors, theme } = useTheme();
@@ -33,8 +36,14 @@ function ThemedApp() {
   useEffect(() => {
     const checkAuth = async () => {
       try {
-        const stored = await AsyncStorage.getItem('hidayah_user');
+        let stored = await AsyncStorage.getItem('hidayah_user');
         const inAuthFlow = segments[0] === 'login';
+
+        // Demo build: there is no backend to log in to, so use a local guest session.
+        if (DEMO_MODE && !stored) {
+          stored = JSON.stringify(DEMO_USER);
+          await AsyncStorage.setItem('hidayah_user', stored);
+        }
 
         if (!stored && !inAuthFlow) {
           // Not logged in → send to login screen
